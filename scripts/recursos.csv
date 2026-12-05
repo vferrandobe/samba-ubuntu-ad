@@ -1,0 +1,4 @@
+nombre;grupo;permiso;descripcion;miembros
+informatica;profes_info;rw;Departamento de Informática;joseramon,maria
+apuntes_asir;alumnos_asir;ro;Material de 2º ASIR;maria
+intercambio2;intercambio;rw;Intercambio entre usuarios del dominio;
