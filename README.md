@@ -8,7 +8,7 @@
 
 # Samba en Ubuntu Server 26.04
 
-**Recursos compartidos, Active Directory y automatización con bash**
+**Recursos compartidos, Active Directory y OpenMediaVault**
 
 Administración de Sistemas Operativos · 2º Administración de Sistemas Informáticos en Red
 IES Marcos Zaragoza
@@ -25,7 +25,7 @@ IES Marcos Zaragoza
 4. [Escenario de laboratorio](#4-escenario-de-laboratorio)
 5. [Parte 1. Samba con usuarios y grupos locales](#5-parte-1-samba-con-usuarios-y-grupos-locales)
 6. [Parte 2. Usuarios y grupos del dominio](#6-parte-2-usuarios-y-grupos-del-dominio)
-7. [Parte 3. Automatización con bash y CSV](#7-parte-3-automatización-con-bash-y-csv)
+7. [Parte 3. Samba y OpenMediaVault](#7-parte-3-samba-y-openmediavault)
 8. [Problemas habituales](#8-problemas-habituales)
 9. [Tres capas deciden el acceso](#9-tres-capas-deciden-el-acceso)
 10. [Referencias](#10-referencias)
@@ -34,13 +34,13 @@ IES Marcos Zaragoza
 
 ## 1. Qué vamos a hacer
 
-La práctica tiene tres partes y las tres se hacen sobre la misma máquina Ubuntu Server:
+La práctica tiene tres partes. Las dos primeras se hacen sobre la misma máquina Ubuntu Server:
 
 | Parte | Qué se hace |
 | --- | --- |
 | **1. Samba independiente** | Ubuntu Server comparte la carpeta `/intercambio` con usuarios y grupos locales del propio servidor. |
 | **2. Active Directory** | Ubuntu se une al dominio `asix.mz` y el acceso se controla con usuarios y grupos creados en el controlador de dominio. |
-| **3. Automatización** | Un script bash lee un fichero CSV y crea las carpetas, los permisos, los grupos y los recursos de Samba. |
+| **3. OpenMediaVault** | El NAS que ya conocéis también comparte con Samba. Se ve qué tiene en común con nuestro servidor y cómo conectarlos. |
 
 Los comandos están adaptados a **Ubuntu Server 26.04.1 LTS**. Los cambios de esta versión que afectan a la práctica son:
 
@@ -118,7 +118,7 @@ Dentro de cada sección las opciones se escriben como `opción = valor`. Las lí
 | Archivo de logs | `log file` | `/var/log/samba/log.%m` |
 | Nombre del servidor | `netbios name`, `server string` | `%h server (Samba)` |
 | Papel del servidor | `server role` | `standalone server` |
-| Cargar otro fichero | `include` | `/etc/samba/smb-shares.conf` |
+| Cargar otro fichero | `include` | `/etc/samba/recursos.conf` |
 
 `%h` se sustituye por el nombre del equipo y `%m` por el nombre del cliente. Por eso cada cliente tiene su propio fichero de log.
 
@@ -516,179 +516,79 @@ smbclient //localhost/intercambio -U 'ASIX\joseramon'
 
 ---
 
-## 7. Parte 3. Automatización con bash y CSV
+## 7. Parte 3. Samba y OpenMediaVault
 
-Lo que se ha hecho a mano para un recurso se automatiza para muchos con el script [`scripts/crear_recursos.sh`](scripts/crear_recursos.sh), que lee un fichero CSV. El script está comentado línea a línea.
+OpenMediaVault (OMV) es un sistema para NAS basado en Debian que se administra desde una interfaz web. Su servicio **SMB/CIFS es Samba**: la interfaz web escribe por nosotros el fichero `smb.conf`. Por defecto trabaja como servidor independiente, igual que el de la parte 1.
 
-### 7.1. El fichero CSV
+### 7.1. OpenMediaVault también es Samba
 
-Ejemplo: [`scripts/recursos.csv`](scripts/recursos.csv)
+| Lo que hemos hecho a mano en Ubuntu | En la interfaz web de OpenMediaVault |
+| --- | --- |
+| Instalar Samba y arrancar `smbd` | *Services › SMB/CIFS › Settings › Enabled* |
+| `workgroup` en la sección `[global]` | Campo *Workgroup* de esa misma pantalla |
+| `adduser` y `smbpasswd -a` | *Users › Users*: crea la cuenta de Linux y la de Samba a la vez |
+| `mkdir`, `chmod` y `setfacl` | *Storage › Shared Folders*, con sus permisos y ACL |
+| Bloque `[recurso]` en `smb.conf` | *Services › SMB/CIFS › Shares › Create* |
+| `read only`, `browseable`, `guest ok` | Casillas del recurso: *Read-only*, *Browseable*, *Public* |
+| Cualquier otra opción de `smb.conf` | Campo *Extra options*, general o de cada recurso |
+| `testparm` y reiniciar el servicio | Botón para aplicar los cambios pendientes |
 
-```csv
-nombre;grupo;permiso;descripcion;miembros
-informatica;profes_info;rw;Departamento de Informática;joseramon,maria
-apuntes_asir;alumnos_asir;ro;Material de 2º ASIR;maria
-intercambio2;intercambio;rw;Intercambio entre usuarios del dominio;
+> Los nombres de los menús pueden variar según la versión de OMV y el idioma de la interfaz.
+
+En OMV **no se edita `smb.conf` a mano**: la interfaz lo vuelve a generar y los cambios se pierden. Las opciones que la interfaz no ofrece se escriben en *Extra options*.
+
+Actividad: entrar por SSH en el OMV y reconocer las secciones y opciones que se han visto en esta práctica.
+
+```bash
+testparm -s
 ```
 
-| Columna | Contenido |
-| --- | --- |
-| `nombre` | Nombre del recurso y de su carpeta (minúsculas, números y `_`). |
-| `grupo` | Grupo del dominio, sin el prefijo `ASIX\`. Si no existe, el script lo crea. |
-| `permiso` | `rw` (lectura y escritura) o `ro` (solo lectura). |
-| `descripcion` | Texto que ven los clientes. |
-| `miembros` | Usuarios del dominio separados por comas. Puede quedar vacía. Los usuarios tienen que existir: el script no crea usuarios. |
-
-### 7.2. Qué hace el script
+### 7.2. Tres formas de conectar OMV con nuestro servidor
 
 ```mermaid
 flowchart LR
-    A["Leer línea<br/>del CSV"] --> B["Validar<br/>nombre y permiso"]
-    B --> C["Grupo: crearlo en el AD<br/>si falta y añadir miembros"]
-    C --> D["Carpeta:<br/>mkdir, chmod 755, ACL"]
-    D --> E["Recurso: bloque en<br/>smb-shares.conf"]
-    E --> F["testparm y recarga<br/>(si falla, restaura la copia)"]
+    cli["Clientes<br/>Windows, macOS, Linux"]
+    ubu["ubuntuserver<br/>Samba, miembro del dominio"]
+    omv["OpenMediaVault<br/>Samba"]
+    dc["Controlador de dominio<br/>asix.mz"]
+
+    cli -- "1 · SMB" --> ubu
+    cli -- "1 · SMB" --> omv
+    omv -- "2 · monta un recurso" --> ubu
+    ubu <-- "winbind" --> dc
+    omv -. "3 · unirse al dominio" .-> dc
 ```
 
-Los recursos no se escriben en `smb.conf`, sino en `/etc/samba/smb-shares.conf`, que se carga desde `smb.conf` con un `include`. Así la configuración general y los recursos quedan en ficheros separados.
+| Forma | En qué consiste | Dificultad |
+| --- | --- | --- |
+| **1. Los mismos clientes usan los dos servidores** | Windows, macOS o Linux se conectan a `\\ubuntuserver\recurso` y a `\\omv\recurso` con el mismo protocolo. Basta con que estén en la misma red. | La más sencilla |
+| **2. OMV como cliente de nuestro servidor Samba** | OMV monta un recurso de `ubuntuserver` como si fuera un disco más, con el plugin *Remote Mount*. Sirve para copias de seguridad o para volver a compartirlo. | Media |
+| **3. Las mismas cuentas: OMV en el dominio** | OMV es Debian, así que puede unirse a `asix.mz` con `realm join` y winbind, como se hizo en Ubuntu. La interfaz web no lo ofrece: se hace por consola. | Avanzada |
 
-### 7.3. Requisitos
+### 7.3. OMV como cliente de nuestro servidor Samba
+
+1. **Instalar el plugin Remote Mount:** *System › Plugins › openmediavault-remotemount* (necesita omv-extras).
+2. ***Storage › Remote Mount › Create*:** *Mount type* SMB/CIFS, *Server* `192.168.100.10`, *Share* `intercambio`.
+3. **Usuario del dominio:** *Username* `joseramon`, su contraseña y, en *Options*, añadir `domain=ASIX`.
+4. **Usarlo como un disco más:** en *Storage › Shared Folders*, crear una carpeta sobre ese sistema de ficheros.
+
+Lo que hace el plugin por debajo es un montaje de tipo `cifs`, el mismo que se usaría en cualquier Linux:
 
 ```bash
-sudo apt install adcli krb5-user
+sudo apt install cifs-utils
+sudo mkdir /mnt/intercambio
+sudo mount -t cifs //192.168.100.10/intercambio /mnt/intercambio \
+    -o username=joseramon,domain=ASIX
 ```
 
-Al **final** de `/etc/samba/smb.conf` hay que añadir, una sola vez:
-
-```ini
-include = /etc/samba/smb-shares.conf
-```
-
-En Active Directory tiene que existir la unidad organizativa donde se crean los grupos (`OU=Samba,DC=asix,DC=mz`; se cambia en la variable `OU` del script).
-
-### 7.4. Las partes del script
-
-**Leer el CSV.** El fichero se lee por el descriptor 3 y no por la entrada estándar, para que el teclado quede libre cuando `kinit` pida la contraseña:
+Y al revés, Ubuntu como cliente de OMV:
 
 ```bash
-while IFS=';' read -r -u 3 NOMBRE GRUPO PERM DESC MIEMBROS; do
-    MIEMBROS=${MIEMBROS%$'\r'}      # quita el \r de un CSV guardado desde Excel
-    G="$DOM\\$GRUPO"                # ASIX\grupo
-    ...
-done 3< <(tail -n +2 "$CSV")        # tail -n +2 salta la cabecera
+smbclient -L //IP-de-omv -U usuario
+smbclient //IP-de-omv/recurso -U usuario
 ```
 
-**Crear el grupo si no existe.** Se pide un ticket de Kerberos del administrador (una sola vez) y se crea el grupo en el DC con `adcli`:
-
-```bash
-asegurar_ticket() {
-    klist -s && return 0                    # ya hay un ticket válido
-    kinit "$ADMIN@$REALM" || return 1       # pide la contraseña
-    TICKET_PROPIO=1
-}
-
-crear_grupo() {
-    local grupo=$1 recurso=$2
-    asegurar_ticket || return 1
-    adcli create-group "$grupo" --domain="$DOMINIO" --domain-ou="$OU" \
-        --description="Acceso al recurso $recurso" -C || return 1
-    net cache flush                         # winbind recordaba que no existía
-    for _ in 1 2 3 4 5; do
-        getent group "$DOM\\$grupo" >/dev/null && return 0
-        sleep 2
-    done
-    return 1
-}
-```
-
-Al terminar, una trampa (`trap ... EXIT`) destruye el ticket con `kdestroy` para no dejar abiertas las credenciales de administrador.
-
-**Añadir los miembros de la quinta columna.** Solo se añaden los usuarios que existen y que todavía no están en el grupo:
-
-```bash
-anadir_miembros() {
-    local grupo=$1 lista=$2 usuario
-    for usuario in ${lista//,/ }; do        # cambia las comas por espacios
-        getent passwd "$DOM\\$usuario" >/dev/null \
-            || { log "ERROR: no existe $usuario"; continue; }
-        es_miembro "$grupo" "$usuario" && continue
-        asegurar_ticket || return 1
-        adcli add-member "$grupo" "$usuario" --domain="$DOMINIO" -C \
-            && { log "$usuario añadido a $grupo"; MIEMBROS_NUEVOS=1; }
-    done
-}
-```
-
-**Carpeta y permisos.** Primero `chmod` y después `setfacl`:
-
-```bash
-RUTA="$BASE/$NOMBRE"
-mkdir -p "$RUTA"
-chmod 755 "$RUTA"
-[[ $PERM == rw ]] && P=rwx || P=rx
-setfacl -R -m g:"$G":$P "$RUTA"
-setfacl -R -d -m g:"$G":$P "$RUTA"
-```
-
-**Bloque del recurso** en `smb-shares.conf`:
-
-```bash
-cat >> "$SHARES" <<EOF
-
-[$NOMBRE]
-   comment = $DESC
-   path = $RUTA
-   browseable = yes
-   valid users = @"$G"
-   read only = $([[ $PERM == rw ]] && echo no || echo yes)
-EOF
-```
-
-**Validar y aplicar.** `testparm` lee `smb.conf` y, por el `include`, también `smb-shares.conf`:
-
-```bash
-if testparm -s "$CONF" >/dev/null 2>&1; then
-    smbcontrol all reload-config            # no corta las conexiones abiertas
-else
-    cp "$BACKUP" "$SHARES"                  # restaura la copia de seguridad
-    exit 1
-fi
-```
-
-### 7.5. Ejecutarlo y comprobarlo
-
-```bash
-chmod +x crear_recursos.sh
-sudo ./crear_recursos.sh recursos.csv
-
-cat /etc/samba/smb-shares.conf
-getfacl /srv/samba/informatica
-wbinfo --group-info='ASIX\alumnos_asir'
-smbclient -L localhost -U 'ASIX\joseramon'
-sudo tail /var/log/samba_recursos.log
-```
-
-Salida de ejemplo:
-
-```text
-Usuario ASIX\maria añadido al grupo profes_info
-OK informatica -> ASIX\profes_info (rw)
-El grupo ASIX\alumnos_asir no existe en el dominio: se crea
-Grupo ASIX\alumnos_asir creado en el AD (OU=Samba,DC=asix,DC=mz)
-Usuario ASIX\maria añadido al grupo alumnos_asir
-OK apuntes_asir -> ASIX\alumnos_asir (ro)
-OK intercambio2 -> ASIX\intercambio (rw)
-Configuración correcta; Samba recargado
-Ticket de Kerberos destruido
-```
-
-El script se puede ejecutar varias veces: no duplica recursos, y si se añaden usuarios al CSV los mete en su grupo aunque el recurso ya exista.
-
-> **Importante:** un usuario añadido a un grupo tiene que volver a iniciar sesión (o reconectar el recurso) para que el cambio tenga efecto. Linux y Samba calculan los grupos al iniciar la sesión.
-
-### 7.6. Ampliación propuesta
-
-Un segundo script que elimine recursos: quita el bloque de `smb-shares.conf` y archiva la carpeta en un `.tar.gz` en lugar de borrarla.
+> OMV tiene que llegar por red al servidor (la misma red o una ruta entre ellas). El usuario que se indica en el montaje es el que decide qué se puede leer y escribir.
 
 ---
 
@@ -721,7 +621,7 @@ sudo smbcontrol smbd debug 0        # al terminar
 | Capa | Qué decide |
 | --- | --- |
 | **Active Directory** | Quién es el usuario y a qué grupos pertenece. |
-| **Samba** | Qué recursos se publican y quién puede conectarse y escribir (`smb.conf` y `smb-shares.conf`). |
+| **Samba** | Qué recursos se publican y quién puede conectarse y escribir (`smb.conf`, a mano o desde OpenMediaVault). |
 | **Linux** | Permisos y ACL de la carpeta. Tiene la última palabra. |
 
 Samba nunca da más permisos que el sistema de ficheros. Cuando algo falla, hay que comprobar las tres capas.
@@ -733,6 +633,7 @@ Samba nunca da más permisos que el sistema de ficheros. Cuando algo falla, hay 
 - [Samba, sitio oficial](https://www.samba.org/)
 - [Ubuntu Server: Samba como miembro de un dominio de Active Directory](https://ubuntu.com/server/docs/how-to/samba/member-server-in-an-ad-domain/)
 - [Notas de la versión de Ubuntu 26.04 LTS](https://documentation.ubuntu.com/release-notes/26.04/)
+- [OpenMediaVault: documentación del servicio SMB/CIFS](https://docs.openmediavault.org/en/latest/administration/services/samba.html)
 - *Using Samba*, 3.ª edición, Gerald Carter, Jay Ts y Robert Eckstein, O'Reilly.
 - *The Debian Administrator's Handbook*, Raphaël Hertzog y Roland Mas.
 
