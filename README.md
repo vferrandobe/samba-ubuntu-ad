@@ -38,7 +38,7 @@ La práctica tiene tres partes y las tres se hacen sobre la misma máquina Ubunt
 
 | Parte | Qué se hace |
 | --- | --- |
-| **1. Samba independiente** | Ubuntu Server comparte la carpeta `/intercambio` con usuarios y grupos locales del propio servidor. |
+| **1. Samba independiente** | Ubuntu Server comparte la carpeta `/srv/samba/intercambio` con usuarios y grupos locales del propio servidor. |
 | **2. Active Directory** | Ubuntu se une al dominio `asix.mz` y el acceso se controla con usuarios y grupos creados en el controlador de dominio. |
 | **3. Automatización** | Un script bash lee un fichero CSV y crea las carpetas, los permisos, los grupos y los recursos de Samba. |
 
@@ -101,7 +101,7 @@ Toda la configuración está en `/etc/samba/smb.conf`. El fichero se divide en *
 
 [intercambio]
    comment = Recursos compartidos
-   path = /home/intercambio
+   path = /hsrv/samba/intercambio
    browsable = yes
    writable = yes
 ```
@@ -127,7 +127,7 @@ Dentro de cada sección las opciones se escriben como `opción = valor`. Las lí
 ```ini
 [intercambio]
    comment = Recursos compartidos
-   path = /home/intercambio
+   path = /srv/samba/intercambio
    browsable = yes
    writable = yes
 ```
@@ -167,24 +167,24 @@ Ejemplos de configuración (en todos, siempre que los permisos de Linux lo permi
 ```ini
 # Todos los usuarios registrados, solo lectura
 [compartido]
-   path = /home/compartido
+   path = /srv/samba/compartido
    read only = yes
 
 # Lectura para todos; escritura solo para el grupo
 [compartido]
-   path = /home/compartido
+   path = /srv/samba/compartido
    read only = yes
    write list = @grupo1
 
 # Escritura para todos menos usuario1, que solo lee
 [compartido]
-   path = /home/compartido
+   path = /srv/samba/compartido
    writable = yes
    read list = usuario1
 
 # Solo entran usuario1 (lectura) y usuario2 (lectura y escritura)
 [compartido]
-   path = /home/compartido
+   path = /srv/samba/compartido
    valid users = usuario1 usuario2
    read list = usuario1
    write list = usuario2
@@ -236,7 +236,7 @@ Ubuntu tiene dos tarjetas de red: una en adaptador puente, por la que sale a Int
 
 ## 5. Parte 1. Samba con usuarios y grupos locales
 
-El servidor comparte `/intercambio` y gestiona sus propias cuentas.
+El servidor comparte `/srv/samba/intercambio` y gestiona sus propias cuentas.
 
 ### 5.1. Instalar Samba y preparar el sistema
 
@@ -262,6 +262,7 @@ sudo nano /etc/samba/smb.conf
 [global]
    workgroup = SMR
 ```
+include = /etc/samba/recursos.conf
 
 Después de cada cambio se comprueba la sintaxis y se reinician los servicios:
 
@@ -291,7 +292,7 @@ sudo pdbedit -L                 # listar los usuarios de Samba
 
 Requisitos:
 
-- El directorio compartido es `/intercambio` y se ve desde el entorno de red.
+- El directorio compartido es `/srv/samba/intercambio` y se ve desde el entorno de red.
 - Los usuarios del grupo `intercambio` pueden escribir.
 - El resto de usuarios solo puede leer.
 - El usuario `joseramon` pertenece al grupo `intercambio`.
@@ -299,17 +300,17 @@ Requisitos:
 **1. Crear el directorio.** Se deja lectura y entrada para los demás (`755`), porque el resto de usuarios tiene que poder leer:
 
 ```bash
-sudo mkdir /intercambio
-sudo chmod 755 /intercambio
+sudo mkdir -p /srv/samba/intercambio
+sudo chmod 755 /srv/samba/intercambio
 ```
 
 **2. Crear el grupo y darle permisos con ACL.** La ACL por defecto (`-d`) hace que lo que se cree dentro herede el permiso:
 
 ```bash
 sudo groupadd intercambio
-sudo setfacl -R -m g:intercambio:rwx /intercambio
-sudo setfacl -R -d -m g:intercambio:rwx /intercambio
-getfacl /intercambio            # tiene que salir mask::rwx
+sudo setfacl -R -m g:intercambio:rwx /srv/samba/intercambio
+sudo setfacl -R -d -m g:intercambio:rwx /srv/samba/intercambio
+getfacl srv/samba/intercambio            # tiene que salir mask::rwx
 ```
 
 > **El orden importa:** primero `chmod` y después `setfacl`. En una carpeta con ACL, `chmod` cambia la máscara. Si se hace después, la máscara queda en `r-x` y el grupo pierde la escritura aunque su ACL diga `rwx`.
@@ -328,7 +329,7 @@ sudo smbpasswd -a joseramon
 ```ini
 [intercambio]
    comment = Recurso para el intercambio entre usuarios
-   path = /intercambio
+   path = /srv/samba/intercambio
    browsable = yes
    read only = yes
    write list = @intercambio
@@ -498,7 +499,7 @@ sudo setfacl -R -d -m g:'ASIX\intercambio':rwx /intercambio
 ```ini
 [intercambio]
    comment = Recurso para el intercambio entre usuarios
-   path = /intercambio
+   path = /srv/samba/intercambio
    browsable = yes
    read only = yes
    write list = @"ASIX\intercambio"
