@@ -706,6 +706,7 @@ Un segundo script que elimine recursos: quita el bloque de `smb-shares.conf` y a
 | El cliente dice «No tienes permiso» y el log muestra `vfs_ChDir(...) failed: Permission denied` | Carpeta con permisos `700`, o máscara de la ACL en `r-x` | `chmod 755` y repetir los `setfacl` |
 | El AD tiene al usuario en el grupo, pero `id` no lo muestra | winbind usa los grupos del último inicio de sesión | `wbinfo -a 'ASIX\usuario'`; si no basta, parar `smbd` y `winbind`, borrar `netsamlogon_cache.tdb` y `winbindd_cache.tdb` y arrancar |
 | El cliente no pide contraseña y sigue sin poder escribir | Reutiliza una sesión abierta antes del cambio | Desconectar el recurso; `sudo smbstatus -b` y `sudo kill <PID>`; volver a conectar |
+| El recurso aparece con testparm available = no | No está 100% claro cual es la causa | Debe de estar ese parámetro en smb.con. Buscar con grep available /etc/samba. O recuperar la copia .orig y volver a editarlo |
 
 Para ver el error real, cada cliente tiene su propio log:
 
